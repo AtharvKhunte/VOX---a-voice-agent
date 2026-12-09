@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Vox</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #17181a;
+    --panel-a: #2a2c2f;
+    --panel-b: #1b1c1e;
+    --panel-edge: #3a3c40;
+    --screen-bg: #0a0b0a;
+    --text: #e4e3df;
+    --text-dim: #8c8c88;
+    --idle: #6b7079;
+    --listen: #e0924f;
+    --think: #8e90c9;
+    --speak: #5fab85;
+    --mono: 'IBM Plex Mono', monospace;
+    --display: 'Space Grotesk', sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    height: 100%; margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--mono);
+  }
+  .rig {
+    max-width: 460px;
+    margin: 0 auto;
+    padding: 22px 18px 20px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .brandrow { display: flex; justify-content: space-between; align-items: baseline; }
+  .brand { font-family: var(--display); font-weight: 700; font-size: 1.15rem; letter-spacing: -0.01em; }
+  .rec { display: flex; align-items: center; gap: 6px; font-size: 0.72rem; color: var(--text-dim); }
+  .rec .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--idle); transition: background 0.3s ease; }
+  .rec .dot.live { animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0.25; } }
+  .unit {
+    background: linear-gradient(180deg, var(--panel-a), var(--panel-b));
+    border: 1px solid var(--panel-edge);
+    border-radius: 10px;
+    padding: 14px;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.04), 0 1px 3px rgba(0,0,0,0.3);
+  }
+  .meter-unit { display: flex; gap: 16px; align-items: center; }
+  svg#vu { width: 118px; height: 76px; flex-shrink: 0; }
+  .meter-label { font-size: 0.68rem; color: var(--text-dim); display: flex; flex-direction: column; gap: 4px; }
+  .meter-label .state-word { font-family: var(--display); font-size: 1rem; font-weight: 700; color: var(--text); text-transform: lowercase; }
+  .wave-unit { padding: 10px 14px; }
+  canvas#wave { width: 100%; height: 46px; display: block; }
+  .screen {
+    flex: 1; background: var(--screen-bg); border-radius: 8px; border: 1px solid #000;
+    padding: 12px 14px; overflow-y: auto; min-height: 140px;
+    box-shadow: inset 0 0 14px rgba(0,0,0,0.6);
+  }
+  .line { font-size: 0.83rem; line-height: 1.55; white-space: pre-wrap; animation: typein 0.2s ease; }
+  @keyframes typein { from { opacity: 0; } to { opacity: 1; } }
+  .line .tag { color: var(--text-dim); }
+  .line.user .tag { color: #c9b98a; }
+  .line.user { color: #e8dcb8; text-shadow: 0 0 6px rgba(232,220,184,0.15); }
+  .line.agent .tag { color: #7fae9a; }
+  .line.agent { color: #a9d9c2; text-shadow: 0 0 6px rgba(169,217,194,0.18); }
+  .screen-empty { color: var(--text-dim); font-size: 0.8rem; }
+  .controls { display: flex; align-items: center; gap: 12px; }
+  button#engage {
+    font-family: var(--display); font-weight: 700; font-size: 0.88rem;
+    border: 1px solid var(--panel-edge); border-radius: 8px; padding: 11px 20px;
+    background: linear-gradient(180deg, #3a3c40, #2a2c2f); color: var(--text); cursor: pointer;
+    box-shadow: 0 2px 0 #121214, inset 0 1px 0 rgba(255,255,255,0.06);
+    transition: transform 0.06s ease, box-shadow 0.06s ease, background 0.3s ease;
+  }
+  button#engage:active { transform: translateY(2px); box-shadow: 0 0px 0 #121214, inset 0 1px 0 rgba(255,255,255,0.06); }
+  button#engage.on { background: linear-gradient(180deg, #4a2a22, #351c17); border-color: #5c2e22; }
+  .hint { font-size: 0.72rem; color: var(--text-dim); }
+</style>
+</head>
+<body>
+<div class="rig">
+
+  <div class="brandrow">
+    <div class="brand">Vox</div>
+    <div class="rec"><span class="dot" id="recdot"></span><span id="rectext">idle</span></div>
+  </div>
+
+  <div class="unit meter-unit">
+    <svg id="vu" viewBox="0 0 118 76">
+      <path d="M 10 70 A 49 49 0 0 1 108 70" fill="none" stroke="#000" stroke-width="10" opacity="0.4"/>
+      <path d="M 10 70 A 49 49 0 0 1 108 70" fill="none" stroke="#454749" stroke-width="2" stroke-dasharray="2 5"/>
+      <line id="needle" x1="59" y1="70" x2="59" y2="26" stroke="var(--idle)" stroke-width="3" stroke-linecap="round" style="transform-origin: 59px 70px; transition: transform 0.5s cubic-bezier(.4,1.4,.6,1), stroke 0.4s ease;"/>
+      <circle cx="59" cy="70" r="5" fill="#111" stroke="#454749" stroke-width="1.5"/>
+    </svg>
+    <div class="meter-label">
+      <span>signal</span>
+      <span class="state-word" id="statusword">standing by</span>
+    </div>
+  </div>
+
+  <div class="unit wave-unit">
+    <canvas id="wave" width="400" height="46"></canvas>
+  </div>
+
+  <div class="screen" id="screen">
+    <div class="screen-empty" id="screen-empty">&mdash; transcript idle &mdash;</div>
+  </div>
+
+  <div class="controls">
+    <button id="engage">Engage</button>
+    <span class="hint">say "bye" or "exit" to disengage</span>
+  </div>
+
+</div>
+
+<script>
+const needle = document.getElementById('needle');
+const statusword = document.getElementById('statusword');
+const recdot = document.getElementById('recdot');
+const rectext = document.getElementById('rectext');
+const engageBtn = document.getElementById('engage');
+const screen = document.getElementById('screen');
+let screenEmpty = document.getElementById('screen-empty');
+const canvas = document.getElementById('wave');
+const ctx = canvas.getContext('2d');
+
+const colors = { idle: '#6b7079', listening: '#e0924f', thinking: '#8e90c9', speaking: '#5fab85' };
+const angles = { idle: -3, listening: -34, thinking: 8, speaking: -20 };
+const words  = { idle: 'standing by', listening: 'listening', thinking: 'thinking', speaking: 'speaking' };
+const amp    = { idle: 1, listening: 10, thinking: 6, speaking: 16 };
+
+let running = false;
+let waveAmp = 1;
+let waveSeed = 0;
+
+// called from Python via window.evaluate_js
+function setState(state) {
+  const c = colors[state];
+  needle.style.stroke = c;
+  needle.style.transform = `rotate(${angles[state]}deg)`;
+  statusword.textContent = words[state];
+  statusword.style.color = c;
+  waveAmp = amp[state];
+  rectext.textContent = state === 'idle' ? 'idle' : 'live';
+  recdot.style.background = state === 'idle' ? colors.idle : colors.listening;
+  recdot.classList.toggle('live', state !== 'idle');
+}
+
+// called from Python via window.evaluate_js
+function addLine(text, who) {
+  if (screenEmpty) { screenEmpty.remove(); screenEmpty = null; }
+  const d = document.createElement('div');
+  d.className = 'line ' + who;
+  const tag = who === 'user' ? 'you  ' : 'agent';
+  d.innerHTML = `<span class="tag">${tag} &gt;</span> ` + text.replace(/</g, '&lt;');
+  screen.appendChild(d);
+  screen.scrollTop = screen.scrollHeight;
+}
+
+function drawWave() {
+  const w = canvas.width, h = canvas.height, mid = h / 2;
+  ctx.clearRect(0, 0, w, h);
+  ctx.beginPath();
+  for (let x = 0; x <= w; x += 4) {
+    const y = mid + Math.sin((x * 0.045) + waveSeed) * waveAmp * Math.sin(waveSeed * 0.6 + x * 0.01);
+    if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = getComputedStyle(statusword).color;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  waveSeed += 0.12;
+  requestAnimationFrame(drawWave);
+}
+requestAnimationFrame(drawWave);
+
+engageBtn.addEventListener('click', () => {
+  running = !running;
+  engageBtn.textContent = running ? 'Disengage' : 'Engage';
+  engageBtn.classList.toggle('on', running);
+  if (running) {
+    setState('listening');
+    window.pywebview.api.start_pipeline();
+  } else {
+    setState('idle');
+    window.pywebview.api.stop_pipeline();
+  }
+});
+
+// if the Python-side loop exits on its own (said "bye"), reset the button too
+function resetToIdle() {
+  running = false;
+  engageBtn.textContent = 'Engage';
+  engageBtn.classList.remove('on');
+  setState('idle');
+}
+
+setState('idle');
+</script>
+</body>
+</html>
