@@ -2,6 +2,8 @@ import webview
 import threading
 import time
 import json
+import re
+import queue
 from voice_utils import speak, listen
 import requests
 
@@ -9,6 +11,8 @@ MAX_HISTORY_PAIRS = 10
 messages = [
     {"role": "system", "content": "You are a concise voice assistant. Limit all responses to 1-2 short sentences maximum."}
 ]
+
+SENTENCE_END = re.compile(r'(?<=[.!?])\s+')
 
 def trim_history():
     system_msg = messages[0]
@@ -18,33 +22,77 @@ def trim_history():
         conversation = conversation[-max_messages:]
     messages[:] = [system_msg] + conversation
 
-def ask_ollama(user_text: str) -> str:
+def _tts_worker(sentence_q: queue.Queue):
+    """Runs in its own thread: speaks completed sentences as they arrive,
+    independent of how fast the model is still streaming the rest."""
+    while True:
+        sentence = sentence_q.get()
+        if sentence is None:  # sentinel = stream done
+            break
+        speak(" ".join(sentence.split()))
+
+def ask_ollama_stream(user_text: str, on_chunk, sentence_q: queue.Queue) -> str:
+    """Streams the reply from Ollama. Calls on_chunk(text_piece) as tokens
+    arrive for live UI updates, and pushes completed sentences onto
+    sentence_q so the TTS worker can speak them while generation continues."""
     messages.append({"role": "user", "content": user_text})
     trim_history()
+    full_reply = ""
+    pending = ""
     start = time.time()
     try:
-        response = requests.post(
+        with requests.post(
             "http://localhost:11434/api/chat",
-            json={"model": "llama3.2", "messages": messages, "stream": False},
-            timeout=90
-        )
-        print(f"[DEBUG] request completed in {time.time()-start:.2f}s")
-        response.raise_for_status()
-        reply = response.json()["message"]["content"]
-        messages.append({"role": "assistant", "content": reply})
-        return reply
+            json={"model": "llama3.2", "messages": messages, "stream": True},
+            timeout=90,
+            stream=True
+        ) as response:
+            response.raise_for_status()
+            for line in response.iter_lines():
+                if not line:
+                    continue
+                try:
+                    data = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                piece = data.get("message", {}).get("content", "")
+                if piece:
+                    full_reply += piece
+                    pending += piece
+                    on_chunk(piece)
+
+                    parts = SENTENCE_END.split(pending)
+                    if len(parts) > 1:
+                        for complete in parts[:-1]:
+                            if complete.strip():
+                                sentence_q.put(complete.strip())
+                        pending = parts[-1]
+                if data.get("done"):
+                    break
+
+        if pending.strip():
+            sentence_q.put(pending.strip())
+
+        print(f"[DEBUG] stream completed in {time.time()-start:.2f}s")
+        messages.append({"role": "assistant", "content": full_reply})
+        return full_reply
+
     except requests.exceptions.Timeout:
-        print(f"[DEBUG] TIMED OUT after {time.time()-start:.2f}s")
-        return "Sorry, that took too long. Please try again."
+        msg = "Sorry, that took too long. Please try again."
+        on_chunk(msg)
+        sentence_q.put(msg)
+        return msg
     except requests.exceptions.ConnectionError:
-        print(f"[DEBUG] CONNECTION ERROR after {time.time()-start:.2f}s")
-        return "I can't reach the local AI server right now."
+        msg = "I can't reach the local AI server right now."
+        on_chunk(msg)
+        sentence_q.put(msg)
+        return msg
     except requests.exceptions.RequestException as e:
-        print(f"[DEBUG] RequestException after {time.time()-start:.2f}s: {e}")
-        return "Something went wrong talking to the AI."
-    except (KeyError, ValueError) as e:
-        print(f"[DEBUG] Bad response format: {e}")
-        return "I got a strange response, please try again."
+        print(f"[DEBUG] RequestException: {e}")
+        msg = "Something went wrong talking to the AI."
+        on_chunk(msg)
+        sentence_q.put(msg)
+        return msg
 
 
 class Api:
@@ -72,9 +120,7 @@ class Api:
 
         while self.running:
             self._js("setState('listening')")
-            print("[DEBUG] about to listen")
             user_text = listen()
-            print(f"[DEBUG] listen returned: {user_text}")
 
             if not self.running:
                 break
@@ -92,12 +138,25 @@ class Api:
                 return
 
             self._js("setState('thinking')")
-            print("[DEBUG] about to call ask_ollama")
-            reply = ask_ollama(user_text)
-            print(f"[DEBUG] ask_ollama returned: {reply}")
-            self._js(f"addLine({json.dumps(reply)}, 'agent')")
-            self._js("setState('speaking')")
-            speak(" ".join(reply.split()))
+
+            sentence_q = queue.Queue()
+            tts_thread = threading.Thread(target=_tts_worker, args=(sentence_q,), daemon=True)
+            tts_thread.start()
+
+            self._js("addLine('', 'agent')")
+            first_chunk = True
+
+            def on_chunk(piece):
+                nonlocal first_chunk
+                if first_chunk:
+                    self._js("setState('speaking')")
+                    first_chunk = False
+                self._js(f"appendToLastAgentLine({json.dumps(piece)})")
+
+            ask_ollama_stream(user_text, on_chunk, sentence_q)
+
+            sentence_q.put(None)  # tell TTS worker the stream is done
+            tts_thread.join()     # wait for queued speech to finish before listening again
 
         self._js("resetToIdle()")
 

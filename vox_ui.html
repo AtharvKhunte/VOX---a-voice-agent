@@ -159,8 +159,18 @@ function addLine(text, who) {
   const d = document.createElement('div');
   d.className = 'line ' + who;
   const tag = who === 'user' ? 'you  ' : 'agent';
-  d.innerHTML = `<span class="tag">${tag} &gt;</span> ` + text.replace(/</g, '&lt;');
+  d.innerHTML = `<span class="tag">${tag} &gt;</span> <span class="body"></span>`;
+  d.querySelector('.body').textContent = text;
   screen.appendChild(d);
+  screen.scrollTop = screen.scrollHeight;
+}
+
+// called from Python via window.evaluate_js during streaming
+function appendToLastAgentLine(chunk) {
+  const lines = screen.querySelectorAll('.line.agent');
+  if (lines.length === 0) { addLine(chunk, 'agent'); return; }
+  const body = lines[lines.length - 1].querySelector('.body');
+  body.textContent += chunk;
   screen.scrollTop = screen.scrollHeight;
 }
 
